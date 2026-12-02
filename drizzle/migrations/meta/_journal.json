@@ -92,6 +92,13 @@
       "when": 1795823599089,
       "tag": "0012_private_reservation_job_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796194875187,
+      "tag": "0013_public_checkout_price_preview",
+      "breakpoints": true
     }
   ]
 }

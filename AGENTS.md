@@ -15,3 +15,4 @@
 - Never automatically reload or delete caches/storage on version errors; protected purchase, entry and form routes must retain their state.
 - Run operational smoke checks with GET/OPTIONS only and isolated PostgreSQL regression fixtures; tests must never send production mail, take payment or check in a real ticket.
 - Wake the managed reservation callback on enqueue and pause it after drain; use service-only fair claims, bounded concurrency and separate quarantine fields so uncertain payments cannot block verified finalization or release seats.
+- Public coupon/price previews use the read-only preview_checkout_total RPC with the same rules as reserve_ticket_order and only pass a code to checkout once it is confirmed valid; it never reserves seats, counts coupon uses or exposes coupon ids/counts.

@@ -1,0 +1,22 @@
+// @vitest-environment node
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { beforeAll, beforeEach, afterAll, it, expect } from 'vitest';
+const event='11111111-1111-4111-8111-111111111111',cat='22222222-2222-4222-8222-222222222222';
+const dir=new URL('../../drizzle/migrations/',import.meta.url);
+const previewFile=process.env.PREVIEW_SQL ?? new URL(readdirSync(dir).find(f=>f.startsWith('0013_'))!,dir);
+let db:PGlite;
+const preview=async(code:string|null,qty=2,insurance=false)=>(await db.query<{r:Record<string,any>}>('SELECT preview_checkout_total($1,$2::jsonb,$3,$4) r',[event,JSON.stringify(qty?[{ticketId:cat,quantity:qty}]:[]),code,insurance])).rows[0].r;
+const reserveTotal=async(code:string)=>(await db.query<{r:{total:number}}>('SELECT reserve_ticket_order($1::jsonb,$2) r',[JSON.stringify({eventId:event,email:'fixture@example.invalid',items:[{ticketId:cat,quantity:2}],currency:'EUR',discountCode:code,insuranceAccepted:true}),'mollie'])).rows[0].r.total;
+beforeAll(async()=>{db=new PGlite();await db.exec(readFileSync(new URL('./fixtures/security.sql',import.meta.url),'utf8'));for(const f of ['0002_secure_checkout_and_private_capabilities.sql','0003_verified_owners_scoped_counts_and_invoice_numbers.sql','0004_protect_public_payloads_and_invoice_fallback.sql','0005_idempotent_checkout_attempts.sql','0006_preserve_public_settings_reads.sql','0007_scarcity_twenty_minute_reservations.sql','0008_preserve_legacy_group_stock_and_status_refresh.sql','0009_claim_expired_reservation_verification.sql'])await db.exec(readFileSync(new URL(f,dir),'utf8'));await db.exec(readFileSync(previewFile,'utf8'));},30000);
+afterAll(async()=>{await db.close();});
+beforeEach(async()=>{await db.exec('RESET ROLE; TRUNCATE events,ticket_categories,orders,tickets,coupons;');
+  await db.query("INSERT INTO events(id,title,date,status,service_fee_enabled,service_fee_type,service_fee_value,service_fee_mode,insurance_enabled,insurance_amount) VALUES($1,'Fixture',CURRENT_DATE+7,'published',true,'fixed',1,'per_ticket',true,1.99)",[event]);
+  await db.query("INSERT INTO ticket_categories(id,event_id,name,price,max_capacity,group_size) VALUES($1,$2,'Fixture',12.9,100,1)",[cat,event]);
+  await db.exec("INSERT INTO coupons(id,code,active,max_uses,used_count,min_order_amount,discount_type,discount_value) VALUES ('44444444-4444-4444-8444-444444444444','NIKO5',true,500,16,0,'percentage',5),('55555555-5555-4555-8555-555555555555','VOLL',true,2,2,0,'fixed',3),('66666666-6666-4666-8666-666666666666','MIN',true,0,0,50,'fixed',3)");});
+it('zieht einen gültigen 5-%-Code sofort ab, auch klein geschrieben',async()=>{const r=await preview(' niko5 ');expect(r.coupon_valid).toBe(true);expect(r.coupon_label).toBe('5 %');expect(Number(r.ticket_total)).toBe(25.8);expect(Number(r.discount)).toBe(1.29);expect(Number(r.total)).toBe(26.51);});
+it('Vorschau entspricht exakt dem Betrag der echten Reservierung',async()=>{const r=await preview('NIKO5',2,true);expect(Number(r.total)).toBe(Number(await reserveTotal('NIKO5')));});
+it('lehnt unbekannte, ausgeschöpfte und zu kleine Bestellungen ohne Abzug ab',async()=>{for(const [code,reason] of [['FALSCH','Gutschein nicht gültig.'],['VOLL','Gutschein ausgeschöpft.'],['MIN','Mindestbestellwert nicht erreicht.']]){const r=await preview(code);expect(r.coupon_valid).toBe(false);expect(r.coupon_reason).toBe(reason);expect(Number(r.discount)).toBe(0);expect(Number(r.total)).toBe(27.8);}});
+it('prüft den Code auch ohne Ticketauswahl und reserviert oder verbraucht nichts',async()=>{const r=await preview('NIKO5',0);expect(r.coupon_valid).toBe(true);expect(Number(r.total)).toBe(0);const o=await db.query<{n:number}>('SELECT count(*)::int n FROM orders');expect(o.rows[0].n).toBe(0);const c=await db.query<{u:number}>("SELECT used_count u FROM coupons WHERE code='NIKO5'");expect(c.rows[0].u).toBe(16);});
+it('gibt keine Gutscheindaten wie ID oder Nutzungszahl preis und ist für Gäste aufrufbar',async()=>{await db.exec('SET ROLE anon');const r=await preview('NIKO5');await db.exec('RESET ROLE');expect(Object.keys(r).sort()).toEqual(['coupon_label','coupon_reason','coupon_valid','discount','insurance_fee','service_fee','ticket_total','total']);});
+it('liefert für unveröffentlichte Events keinen Preis',async()=>{await db.exec("UPDATE events SET status='draft'");expect((await preview('NIKO5')).error).toBe('Veranstaltung nicht verfügbar.');});

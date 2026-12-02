@@ -2482,6 +2482,15 @@ export type Database = {
         Args: { _permission: string; _user_id: string }
         Returns: boolean
       }
+      preview_checkout_total: {
+        Args: {
+          p_code?: string
+          p_event: string
+          p_insurance?: boolean
+          p_items: Json
+        }
+        Returns: Json
+      }
       recent_purchases_public: {
         Args: { _limit?: number }
         Returns: {

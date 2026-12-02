@@ -1088,6 +1088,54 @@ const WaitlistForm = ({ eventId, t, boxOfficeEnabled, boxOfficePrice }: { eventI
   );
 };
 
+/* ─── Price preview ─── */
+type PricePreview = {
+  error?: string;
+  coupon_valid?: boolean | null;
+  coupon_reason?: string | null;
+  coupon_label?: string | null;
+  ticket_total?: number;
+  discount?: number;
+  service_fee?: number;
+  insurance_fee?: number;
+  total?: number;
+};
+
+const PriceSummary = ({ preview, couponValid, currency, lang, loading }: { preview: PricePreview; couponValid: boolean; currency: string; lang: ReturnType<typeof getLangForCity>; loading: boolean }) => {
+  const money = (v?: number) => `${currency} ${convertPrice(Number(v) || 0, currency, lang)}`;
+  const discount = Number(preview.discount) || 0;
+  const fee = Number(preview.service_fee) || 0;
+  const insurance = Number(preview.insurance_fee) || 0;
+  return (
+    <div data-testid="price-summary" className="rounded-xl px-4 py-3 space-y-1.5 text-sm transition-opacity"
+      style={{ background: "hsl(0 0% 100% / 0.08)", border: "1px solid hsl(0 0% 100% / 0.15)", opacity: loading ? 0.6 : 1 }}>
+      <div className="flex justify-between" style={{ color: "hsl(0 0% 100% / 0.8)" }}>
+        <span>Tickets</span>
+        <span className={couponValid && discount > 0 ? "line-through opacity-70" : ""}>{money(preview.ticket_total)}</span>
+      </div>
+      {couponValid && discount > 0 && (
+        <div className="flex justify-between font-semibold" style={{ color: "hsl(140 70% 65%)" }}>
+          <span>Rabatt{preview.coupon_label ? ` (${preview.coupon_label})` : ""}</span>
+          <span>− {money(discount)}</span>
+        </div>
+      )}
+      {fee > 0 && (
+        <div className="flex justify-between" style={{ color: "hsl(0 0% 100% / 0.8)" }}>
+          <span>Servicegebühr</span><span>{money(fee)}</span>
+        </div>
+      )}
+      {insurance > 0 && (
+        <div className="flex justify-between" style={{ color: "hsl(0 0% 100% / 0.8)" }}>
+          <span>Ticketschutz</span><span>{money(insurance)}</span>
+        </div>
+      )}
+      <div className="flex justify-between font-bold text-base pt-1.5" style={{ color: "white", borderTop: "1px solid hsl(0 0% 100% / 0.15)" }}>
+        <span>Gesamt</span><span>{money(preview.total)}</span>
+      </div>
+    </div>
+  );
+};
+
 /* ─── Ticket Widget ─── */
 const SAVED_INFO_KEY = "gimme_checkout_info";
 
@@ -1200,6 +1248,25 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
   }, [event.id]);
 
   const totalItems = Object.values(quantities).reduce((a, b) => a + b, 0);
+  const [pricePreview, setPricePreview] = useState<PricePreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const selectionKey = JSON.stringify(Object.entries(quantities).filter(([, q]) => q > 0).sort());
+  const couponValid = discountApplied && pricePreview?.coupon_valid === true;
+
+  useEffect(() => {
+    const items = (JSON.parse(selectionKey) as [string, number][]).map(([ticketId, quantity]) => ({ ticketId, quantity }));
+    const code = discountApplied ? discountCode.trim() : "";
+    if (items.length === 0 && !code) { setPricePreview(null); setPreviewLoading(false); return; }
+    let cancelled = false;
+    setPreviewLoading(true);
+    const timer = window.setTimeout(async () => {
+      const { data, error } = await supabase.rpc("preview_checkout_total", { p_event: event.id, p_items: items, p_code: code || null, p_insurance: insuranceAccepted });
+      if (cancelled) return;
+      setPreviewLoading(false);
+      setPricePreview(error || !data ? { error: "Preis konnte gerade nicht berechnet werden." } : data as PricePreview);
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [event.id, selectionKey, discountApplied, discountCode, insuranceAccepted]);
   const displayedCategories = ticketCategories.map(category => ({ ...category, items: category.items.map(item => {
     const live = stock.find(s => s.ticket_category_id === item.id);
     if (!live) return item;
@@ -1247,7 +1314,7 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
     try {
       const provider = getPaymentProvider(currency);
       const functionName = provider === "stripe" ? "create-stripe-payment" : "create-mollie-payment";
-      const key = JSON.stringify([event.id, selectedItems.map(i => [i.ticketId, i.quantity]), checkoutEmail, checkoutName, checkoutBirthDate, checkoutPhone, currency, discountApplied ? discountCode : null, insuranceAccepted]);
+      const key = JSON.stringify([event.id, selectedItems.map(i => [i.ticketId, i.quantity]), checkoutEmail, checkoutName, checkoutBirthDate, checkoutPhone, currency, couponValid ? discountCode : null, insuranceAccepted]);
       if (checkoutAttempt.current?.key !== key) checkoutAttempt.current = { id: crypto.randomUUID(), key };
       
       const { data, error } = await supabase.functions.invoke(functionName, {
@@ -1259,7 +1326,7 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
           eventId: event.id,
           items: selectedItems,
           currency,
-          discountCode: discountApplied ? discountCode : null,
+          discountCode: couponValid ? discountCode.trim() : null,
           redirectBase,
           insuranceAccepted,
           attemptId: checkoutAttempt.current?.id,
@@ -1346,7 +1413,19 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
               {t.discountApply}
             </motion.button>
           </div>
-          {discountApplied && <p className="text-xs" style={{ color: "hsl(0 0% 100%)" }}>{t.discountApplied}</p>}
+          {discountApplied && previewLoading && <p className="text-xs" style={{ color: "hsl(0 0% 100% / 0.7)" }}>Code wird geprüft…</p>}
+          {discountApplied && !previewLoading && pricePreview?.coupon_valid === false && (
+            <p className="text-xs font-semibold" style={{ color: "hsl(0 80% 70%)" }}>✗ {pricePreview.coupon_reason || "Gutschein nicht gültig."}</p>
+          )}
+          {couponValid && !previewLoading && (
+            <p className="text-xs font-semibold" style={{ color: "hsl(140 70% 65%)" }}>
+              ✓ {discountCode.trim().toUpperCase()} aktiv{pricePreview?.coupon_label ? ` – ${pricePreview.coupon_label} Rabatt` : ""}{totalItems === 0 ? ". Wähle jetzt deine Tickets." : ""}
+            </p>
+          )}
+          {totalItems > 0 && pricePreview && !pricePreview.error && (
+            <PriceSummary preview={pricePreview} couponValid={couponValid} currency={getCurrencyForCity(event.city)} lang={getLangForCity(event.city)} loading={previewLoading} />
+          )}
+          {totalItems > 0 && pricePreview?.error && <p className="text-xs" style={{ color: "hsl(0 80% 70%)" }}>{pricePreview.error}</p>}
 
           {!showCheckout ? (
             <motion.button 
