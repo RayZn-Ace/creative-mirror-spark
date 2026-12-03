@@ -17,3 +17,5 @@
 - Wake the managed reservation callback on enqueue and pause it after drain; use service-only fair claims, bounded concurrency and separate quarantine fields so uncertain payments cannot block verified finalization or release seats.
 - Public coupon/price previews use the read-only preview_checkout_total RPC with the same rules as reserve_ticket_order and only pass a code to checkout once it is confirmed valid; it never reserves seats, counts coupon uses or exposes coupon ids/counts.
 - Refunds run only through the admin-checked refund-order function and service-only refund RPCs; orders stay 'paid' with an additive refund record so webhook replays cannot re-issue tickets and the original payment data is never rewritten.
+
+- Public INSERT policies on form/tracking tables carry bounded WITH CHECK predicates (default status, no admin fields, length limits) and never `true`; permissive policies are OR-ed, so one unconditional rule voids every stricter one on the same table.
