@@ -37,9 +37,11 @@ type Props = {
   usedTickets: number;
   onRefunded: (result: RefundResult) => void;
   onUnresolved: (orderId: string) => void;
+  /** The open attempt ended without a refund; a new one may be started. */
+  onCleared?: (orderId: string) => void;
 };
 
-const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRefunded, onUnresolved }: Props) => {
+const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRefunded, onUnresolved, onCleared }: Props) => {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("full");
   const [reason, setReason] = useState("");
@@ -55,7 +57,8 @@ const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRef
     setError(null);
     try {
       const { data, error: invokeError } = await supabase.functions.invoke("refund-order", {
-        body: { order_id: order.id, mode, ...(reason.trim() ? { reason: reason.trim() } : {}) },
+        // An open refund is only checked: no amount is sent, so the server cannot start a payout.
+        body: unresolved ? { order_id: order.id, check_only: true } : { order_id: order.id, mode, ...(reason.trim() ? { reason: reason.trim() } : {}) },
       });
       if (invokeError) {
         let message = "Erstattung ist gerade nicht möglich.";
@@ -69,7 +72,9 @@ const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRef
         setOpen(false);
         return;
       }
-      if (data?.status === "uncertain") onUnresolved(order.id);
+      // Accepted by Mollie but not final yet, or unclear: stays open and is never shown as refunded.
+      if (data?.status === "uncertain" || data?.status === "pending") onUnresolved(order.id);
+      else if (unresolved && data?.status === "rejected") onCleared?.(order.id);
       setError(data?.message || "Erstattung ist gerade nicht möglich.");
     } catch {
       setError("Erstattung ist gerade nicht möglich.");
@@ -86,7 +91,7 @@ const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRef
         style={unresolved
           ? { background: "hsl(45 80% 55% / 0.12)", color: "hsl(45 80% 60%)", border: "1px solid hsl(45 80% 55% / 0.25)" }
           : { background: "hsl(0 70% 55% / 0.12)", color: "hsl(0 70% 65%)", border: "1px solid hsl(0 70% 55% / 0.2)" }}
-        title={unresolved ? "Erstattung ungeklärt – erneut prüfen" : "Zahlung über Mollie zurückgeben"}
+        title={unresolved ? "Erstattung noch nicht bestätigt – Stand prüfen" : "Zahlung über Mollie zurückgeben"}
       >
         {unresolved ? <AlertTriangle className="w-3 h-3" /> : <Undo2 className="w-3 h-3" />}
         {unresolved ? "Erstattung prüfen" : "Erstatten"}
@@ -101,7 +106,7 @@ const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRef
             <DialogTitle className="text-white">{unresolved ? "Erstattung erneut prüfen" : "Bestellung erstatten"}</DialogTitle>
             <DialogDescription style={{ color: "hsl(0 0% 100% / 0.55)" }}>
               {unresolved
-                ? "Der letzte Versuch blieb ungeklärt. Beim erneuten Prüfen wird nichts doppelt ausgezahlt."
+                ? "Die Erstattung ist noch nicht endgültig bestätigt. Beim Prüfen wird nur der Stand bei Mollie abgefragt, es wird nichts ausgezahlt."
                 : "Das Geld geht über Mollie auf das Zahlungsmittel des Kunden zurück. Das lässt sich nicht rückgängig machen."}
             </DialogDescription>
           </DialogHeader>
@@ -133,9 +138,9 @@ const RefundOrderButton = ({ order, unresolved, validTickets, usedTickets, onRef
           )}
 
           <ul className="text-xs space-y-1" style={{ color: "hsl(0 0% 100% / 0.6)" }}>
-            <li>• {validTickets} gültige(s) Ticket(s) werden gesperrt und gelten am Einlass nicht mehr.</li>
+            <li>• {validTickets} gültige(s) Ticket(s) werden gesperrt, sobald Mollie die Erstattung endgültig bestätigt.</li>
             {usedTickets > 0 && <li style={{ color: "hsl(45 80% 60%)" }}>• {usedTickets} Ticket(s) wurden bereits am Einlass benutzt.</li>}
-            <li>• Die Erstattung wird in der Bestellung vermerkt.</li>
+            <li>• Erst dann wird die Erstattung in der Bestellung vermerkt.</li>
           </ul>
 
           {error && (

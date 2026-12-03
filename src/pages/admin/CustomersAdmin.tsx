@@ -408,6 +408,7 @@ const CustomersAdmin = () => {
     setUnresolvedRefunds(prev => { const next = new Set(prev); next.delete(result.orderId); return next; });
   };
   const handleRefundUnresolved = (orderId: string) => setUnresolvedRefunds(prev => new Set(prev).add(orderId));
+  const handleRefundCleared = (orderId: string) => setUnresolvedRefunds(prev => { const next = new Set(prev); next.delete(orderId); return next; });
 
   const renderOrderActions = (order: Order, orderTickets: TicketRow[]) => {
     if (order.refund_status === "refunded") {
@@ -430,6 +431,7 @@ const CustomersAdmin = () => {
             usedTickets={orderTickets.filter(t => t.status === "checked_in" || t.status === "used").length}
             onRefunded={handleRefunded}
             onUnresolved={handleRefundUnresolved}
+            onCleared={handleRefundCleared}
           />
         )}
       </>

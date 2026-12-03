@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:reservation-concurrency": "node scripts/test-reservation-concurrency.mjs",
+    "test:refund-concurrency": "node scripts/test-refund-concurrency.mjs",
     "mobile:sync": "vite build && cap sync",
     "ios:init": "cap add ios",
     "ios:open": "cap open ios",
