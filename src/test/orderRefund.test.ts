@@ -16,6 +16,9 @@ beforeAll(async () => {
   for (const name of names.filter(name => name >= '0002' && name < '0014')) await db.exec(readFileSync(new URL(name, dir), 'utf8'));
   const refund = names.find(name => /^\d{4}_admin_order_refunds\.sql$/.test(name));
   await db.exec(readFileSync(process.env.ORDER_REFUND_SQL ?? new URL(refund!, dir), 'utf8'));
+  // Reproduce inherited hosted default grants before applying explicit least privilege.
+  await db.exec('GRANT ALL ON order_refunds TO anon,authenticated');
+  await db.exec(readFileSync(new URL(names.find(name => /^\d{4}_private_order_refund_grants\.sql$/.test(name))!, dir), 'utf8'));
 }, 30000);
 afterAll(async () => { await db.close(); });
 beforeEach(async () => {
