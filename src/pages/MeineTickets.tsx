@@ -199,7 +199,7 @@ const MeineTickets = () => {
                               background: ticket.status === "valid" ? "hsl(140 70% 45% / 0.1)" : "hsl(45 100% 50% / 0.1)",
                               color: ticket.status === "valid" ? "hsl(140 60% 35%)" : "hsl(45 80% 40%)",
                             }}>
-                            {ticket.status === "valid" ? "Gültig" : ticket.status === "checked_in" ? "Eingecheckt" : ticket.status}
+                            {ticket.status === "valid" ? "Gültig" : ticket.status === "checked_in" ? "Eingecheckt" : ticket.status === "cancelled" ? "Storniert" : ticket.status}
                           </span>
                         </div>
                       </div>

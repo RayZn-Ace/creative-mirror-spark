@@ -1100,6 +1100,72 @@ export type Database = {
         }
         Relationships: []
       }
+      order_refunds: {
+        Row: {
+          amount_minor: number
+          cancelled_ticket_ids: string[]
+          completed_at: string | null
+          created_at: string
+          currency: string
+          failure_code: string | null
+          id: string
+          mode: string
+          order_id: string
+          provider: string
+          provider_payment_id: string
+          provider_refund_id: string | null
+          provider_status: string | null
+          reason: string | null
+          requested_by: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_minor: number
+          cancelled_ticket_ids?: string[]
+          completed_at?: string | null
+          created_at?: string
+          currency: string
+          failure_code?: string | null
+          id?: string
+          mode: string
+          order_id: string
+          provider?: string
+          provider_payment_id: string
+          provider_refund_id?: string | null
+          provider_status?: string | null
+          reason?: string | null
+          requested_by: string
+          status?: string
+        }
+        Update: {
+          amount_minor?: number
+          cancelled_ticket_ids?: string[]
+          completed_at?: string | null
+          created_at?: string
+          currency?: string
+          failure_code?: string | null
+          id?: string
+          mode?: string
+          order_id?: string
+          provider?: string
+          provider_payment_id?: string
+          provider_refund_id?: string | null
+          provider_status?: string | null
+          reason?: string | null
+          requested_by?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_refunds_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       orders: {
         Row: {
           birth_date: string | null
@@ -1124,6 +1190,9 @@ export type Database = {
           phone: string | null
           provider_amount_minor: number | null
           redirect_url: string | null
+          refund_status: string | null
+          refunded_amount_minor: number | null
+          refunded_at: string | null
           reservation_expires_at: string | null
           reservation_next_verify_at: string | null
           reservation_released_at: string | null
@@ -1162,6 +1231,9 @@ export type Database = {
           phone?: string | null
           provider_amount_minor?: number | null
           redirect_url?: string | null
+          refund_status?: string | null
+          refunded_amount_minor?: number | null
+          refunded_at?: string | null
           reservation_expires_at?: string | null
           reservation_next_verify_at?: string | null
           reservation_released_at?: string | null
@@ -1198,6 +1270,9 @@ export type Database = {
           phone?: string | null
           provider_amount_minor?: number | null
           redirect_url?: string | null
+          refund_status?: string | null
+          refunded_amount_minor?: number | null
+          refunded_at?: string | null
           reservation_expires_at?: string | null
           reservation_next_verify_at?: string | null
           reservation_released_at?: string | null
@@ -2339,6 +2414,15 @@ export type Database = {
         }
         Returns: undefined
       }
+      begin_order_refund: {
+        Args: {
+          p_actor: string
+          p_mode: string
+          p_order: string
+          p_reason: string
+        }
+        Returns: Json
+      }
       claim_birthday_bonus: { Args: { _user_id: string }; Returns: Json }
       claim_customer_orders: {
         Args: Record<PropertyKey, never>
@@ -2369,6 +2453,9 @@ export type Database = {
           phone: string | null
           provider_amount_minor: number | null
           redirect_url: string | null
+          refund_status: string | null
+          refunded_amount_minor: number | null
+          refunded_at: string | null
           reservation_expires_at: string | null
           reservation_next_verify_at: string | null
           reservation_released_at: string | null
@@ -2415,6 +2502,9 @@ export type Database = {
           phone: string | null
           provider_amount_minor: number | null
           redirect_url: string | null
+          refund_status: string | null
+          refunded_amount_minor: number | null
+          refunded_at: string | null
           reservation_expires_at: string | null
           reservation_next_verify_at: string | null
           reservation_released_at: string | null
@@ -2435,6 +2525,14 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      complete_order_refund: {
+        Args: {
+          p_provider_refund_id: string
+          p_provider_status: string
+          p_refund: string
+        }
+        Returns: Json
+      }
       count_paid_orders: { Args: { _event_id: string }; Returns: number }
       create_missing_ticket_request: {
         Args: {
@@ -2444,6 +2542,10 @@ export type Database = {
           _order_number: string
         }
         Returns: Json
+      }
+      fail_order_refund: {
+        Args: { p_code: string; p_refund: string }
+        Returns: boolean
       }
       finalize_ticket_payment: {
         Args: {

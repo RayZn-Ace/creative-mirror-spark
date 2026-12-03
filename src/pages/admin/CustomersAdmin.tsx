@@ -8,6 +8,7 @@ import {
   MailX,
 } from "lucide-react";
 import { toast } from "sonner";
+import RefundOrderButton, { isMollieRefundable, type RefundResult } from "@/components/admin/RefundOrderButton";
 
 type Order = {
   id: string;
@@ -23,6 +24,12 @@ type Order = {
   event_id: string | null;
   created_at: string;
   paid_at: string | null;
+  insurance_fee?: number | null;
+  provider_amount_minor?: number | null;
+  payment_provider?: string | null;
+  mollie_payment_id?: string | null;
+  refund_status?: string | null;
+  refunded_amount_minor?: number | null;
 };
 
 type EventInfo = {
@@ -195,6 +202,7 @@ const CustomersAdmin = () => {
   const [allTickets, setAllTickets] = useState<TicketRow[]>([]);
   const [ticketCategories, setTicketCategories] = useState<TicketCategory[]>([]);
   const [unsubscribedEmails, setUnsubscribedEmails] = useState<Set<string>>(new Set());
+  const [unresolvedRefunds, setUnresolvedRefunds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [expandedCustomer, setExpandedCustomer] = useState<string | null>(null);
@@ -226,12 +234,14 @@ const CustomersAdmin = () => {
     };
 
     const load = async () => {
-      const [ordersData, eventsData, ticketsData, categoriesData] = await Promise.all([
+      const [ordersData, eventsData, ticketsData, categoriesData, refundsData] = await Promise.all([
         fetchAll("orders", "*", "created_at"),
         fetchAll("events", "id, title, date, city"),
         fetchAll("tickets", "id, event_id, order_id, status, checked_in_at, holder_name, holder_email, qr_code, created_at, ticket_category_id"),
         fetchAll("ticket_categories", "id, name, event_id, price"),
+        fetchAll("order_refunds", "order_id, status"),
       ]);
+      setUnresolvedRefunds(new Set(refundsData.filter((r: any) => r.status === "requested").map((r: any) => r.order_id)));
       setOrders(ordersData as unknown as Order[]);
       setEvents(eventsData as unknown as EventInfo[]);
       setAllTickets(ticketsData as unknown as TicketRow[]);
@@ -388,6 +398,43 @@ const CustomersAdmin = () => {
   };
 
   const getStatus = (s: string) => statusColors[s] || { bg: "hsl(0 0% 100% / 0.06)", text: "hsl(0 0% 100% / 0.4)", label: s };
+  const getOrderStatus = (o: Order) => o.refund_status === "refunded"
+    ? { bg: "hsl(270 70% 55% / 0.14)", text: "hsl(270 70% 70%)", label: "Erstattet" }
+    : getStatus(o.status);
+
+  const handleRefunded = (result: RefundResult) => {
+    setOrders(prev => prev.map(o => o.id === result.orderId ? { ...o, refund_status: "refunded", refunded_amount_minor: result.amountMinor } : o));
+    setAllTickets(prev => prev.map(t => t.order_id === result.orderId && t.status === "valid" ? { ...t, status: "cancelled" } : t));
+    setUnresolvedRefunds(prev => { const next = new Set(prev); next.delete(result.orderId); return next; });
+  };
+  const handleRefundUnresolved = (orderId: string) => setUnresolvedRefunds(prev => new Set(prev).add(orderId));
+
+  const renderOrderActions = (order: Order, orderTickets: TicketRow[]) => {
+    if (order.refund_status === "refunded") {
+      return (
+        <span className="text-[10px] font-bold" style={{ color: "hsl(270 70% 70%)" }}>
+          {order.refunded_amount_minor != null ? formatCurrency(Number(order.refunded_amount_minor) / 100) + " erstattet" : "Erstattet"}
+        </span>
+      );
+    }
+    if (order.status !== "paid") return null;
+    return (
+      <>
+        <ResendTicketsButton orderId={order.id} />
+        <DownloadTicketsButton orderId={order.id} />
+        {isMollieRefundable(order) && (
+          <RefundOrderButton
+            order={order}
+            unresolved={unresolvedRefunds.has(order.id)}
+            validTickets={orderTickets.filter(t => t.status === "valid").length}
+            usedTickets={orderTickets.filter(t => t.status === "checked_in" || t.status === "used").length}
+            onRefunded={handleRefunded}
+            onUnresolved={handleRefundUnresolved}
+          />
+        )}
+      </>
+    );
+  };
 
   const catMap = useMemo(() => new Map(ticketCategories.map(c => [c.id, c])), [ticketCategories]);
 
@@ -1138,7 +1185,7 @@ const CustomersAdmin = () => {
                           {/* Mobile: card layout */}
                           <div className="space-y-2 sm:hidden">
                             {customer.orders.map((order) => {
-                              const st = getStatus(order.status);
+                              const st = getOrderStatus(order);
                               const orderTickets = allTickets.filter(t => t.order_id === order.id);
                               const ticketDetails = orderTickets.map(t => {
                                 const cat = ticketCategories.find(c => c.id === t.ticket_category_id);
@@ -1164,9 +1211,8 @@ const CustomersAdmin = () => {
                                     <span className="text-sm font-bold shrink-0 ml-2" style={{ color: "hsl(0 0% 100%)" }}>{formatCurrency(order.total_amount)}</span>
                                   </div>
                                   {order.status === "paid" && (
-                                    <div className="flex items-center gap-2 pt-1">
-                                      <ResendTicketsButton orderId={order.id} />
-                                      <DownloadTicketsButton orderId={order.id} />
+                                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                                      {renderOrderActions(order, orderTickets)}
                                     </div>
                                   )}
                                 </div>
@@ -1191,7 +1237,7 @@ const CustomersAdmin = () => {
                                 </thead>
                                 <tbody>
                                   {customer.orders.map((order) => {
-                                    const st = getStatus(order.status);
+                                    const st = getOrderStatus(order);
                                     const orderTickets = allTickets.filter(t => t.order_id === order.id);
                                     const ticketDetails = orderTickets.map(t => {
                                       const cat = ticketCategories.find(c => c.id === t.ticket_category_id);
@@ -1222,8 +1268,7 @@ const CustomersAdmin = () => {
                                         <td className="px-3 py-2 text-center">
                                           {order.status === "paid" && (
                                             <div className="flex items-center gap-1.5 justify-center">
-                                              <ResendTicketsButton orderId={order.id} />
-                                              <DownloadTicketsButton orderId={order.id} />
+                                              {renderOrderActions(order, orderTickets)}
                                             </div>
                                           )}
                                         </td>
