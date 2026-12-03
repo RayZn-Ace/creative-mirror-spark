@@ -7,8 +7,6 @@ export interface RefundCommand { orderId: string; actorId: string; checkOnly: bo
 export interface RefundReply { ok: boolean; status: 'refunded' | 'pending' | 'uncertain' | 'rejected'; message?: string; amount_minor?: number; currency?: string; cancelled_tickets?: number }
 export interface RefundDeps { rpc: Rpc; key: string | undefined; request?: typeof fetch; log?: (note: string) => void }
 
-/** A started attempt Mollie still does not know after this long was never created there. */
-export const NOT_CREATED_AFTER_SECONDS = 900;
 const reply = (status: RefundReply['status'], message: string): RefundReply => ({ ok: false, status, message });
 const done = (row: any): RefundReply => ({ ok: true, status: 'refunded', amount_minor: Number(row.amount_minor), currency: row.currency, cancelled_tickets: Number(row.cancelled_tickets) });
 const UNREACHABLE = 'Mollie hat nicht eindeutig geantwortet. Es wurde nichts doppelt ausgezahlt und kein Ticket gesperrt – bitte „Erstattung prüfen“ drücken.';
@@ -33,11 +31,10 @@ export async function runRefund(command: RefundCommand, deps: RefundDeps): Promi
       return reply('uncertain', 'Die Erstattung bei Mollie passt nicht zu dieser Bestellung. Es wurde nichts geändert – bitte im Mollie-Konto prüfen.');
     }
     if (check.outcome === 'not_found') {
-      if (!open.provider_refund_id && Number(open.age_seconds) >= NOT_CREATED_AFTER_SECONDS) {
-        const { data: closed, error: failError } = await rpc('fail_order_refund', { p_refund: open.refund_id, p_code: 'not_created' });
-        if (!failError && closed === true) return reply('rejected', 'Bei Mollie wurde keine Erstattung angelegt. Es wurde kein Geld zurückgegeben und kein Ticket gesperrt. Du kannst die Erstattung neu starten.');
-      }
-      return reply('uncertain', 'Bei Mollie ist zu dieser Bestellung noch keine Erstattung zu finden. Es wurde nichts gesperrt – bitte später erneut prüfen.');
+      // Not listed (or 404) proves nothing after an unclear payout request, however long ago it was:
+      // the attempt stays open and keeps a new start blocked. Nothing is written here.
+      log('Refund check not found');
+      return reply('uncertain', 'Bei Mollie ist zu dieser Bestellung gerade keine Erstattung zu finden. Das heißt nicht, dass keine ankam: Der Versuch bleibt offen, ein neuer Start bleibt gesperrt und kein Ticket wurde gesperrt. Bitte später erneut prüfen und im Mollie-Konto nachsehen.');
     }
     provider = check;
   } else {

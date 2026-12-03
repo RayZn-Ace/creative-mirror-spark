@@ -8,10 +8,11 @@
 ALTER TABLE public.order_refunds ADD COLUMN provider_checked_at timestamptz;
 CREATE UNIQUE INDEX order_refunds_provider_refund_id_key ON public.order_refunds (provider_refund_id) WHERE provider_refund_id IS NOT NULL;
 -- NOT VALID: binds every new or changed row without rewriting history; older rows stay for manual review.
+-- IS TRUE: a CHECK passes on SQL NULL, so a missing provider status must count as "not confirmed".
 ALTER TABLE public.order_refunds ADD CONSTRAINT order_refunds_final_needs_provider_refunded
-  CHECK (status <> 'refunded' OR (provider_status = 'refunded' AND provider_refund_id IS NOT NULL AND completed_at IS NOT NULL)) NOT VALID;
+  CHECK ((status <> 'refunded' OR (provider_status = 'refunded' AND provider_refund_id IS NOT NULL AND completed_at IS NOT NULL)) IS TRUE) NOT VALID;
 ALTER TABLE public.order_refunds ADD CONSTRAINT order_refunds_tickets_blocked_only_when_final
-  CHECK (status = 'refunded' OR cancelled_ticket_ids = '{}') NOT VALID;
+  CHECK ((status = 'refunded' OR cancelled_ticket_ids = '{}') IS TRUE) NOT VALID;
 
 -- The refund note on an order is written once and only next to a provider-confirmed refund record.
 CREATE FUNCTION public.guard_order_refund_note() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $function$
@@ -63,7 +64,7 @@ BEGIN
   IF NOT FOUND THEN RETURN jsonb_build_object('state', 'none'); END IF;
   RETURN jsonb_build_object('state', r.status, 'refund_id', r.id, 'order_id', r.order_id, 'payment_id', r.provider_payment_id, 'amount_minor', r.amount_minor,
     'currency', r.currency, 'provider_refund_id', r.provider_refund_id, 'provider_status', r.provider_status,
-    'age_seconds', floor(extract(epoch FROM now() - r.created_at))::bigint, 'cancelled_tickets', coalesce(array_length(r.cancelled_ticket_ids, 1), 0));
+    'cancelled_tickets', coalesce(array_length(r.cancelled_ticket_ids, 1), 0));
 END; $function$;
 
 -- Single write path for what Mollie reported about a refund. Finalises (blocks valid tickets, notes
@@ -107,13 +108,16 @@ BEGIN
   RETURN jsonb_build_object('state', 'unknown', 'order_id', oid);
 END; $function$;
 
--- Only an attempt Mollie never accepted may be closed as failed from outside.
+-- Closes an attempt only for an explicit refusal: Mollie answered the payout request with a
+-- refusal, or the request was never sent. Elapsed time, a timeout or "not found at Mollie" are no
+-- such proof and never close an attempt, so they can never free the order for a second payout.
 CREATE OR REPLACE FUNCTION public.fail_order_refund(p_refund uuid, p_code text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $function$
 DECLARE n int;
 BEGIN
-  UPDATE public.order_refunds SET status = 'failed', failure_code = left(coalesce(p_code, 'unknown'), 60), completed_at = now()
-  WHERE id = p_refund AND status = 'requested' AND provider_refund_id IS NULL;
+  UPDATE public.order_refunds SET status = 'failed', failure_code = p_code, completed_at = now()
+  WHERE id = p_refund AND status = 'requested' AND provider_refund_id IS NULL
+    AND p_code IN ('invalid_request', 'payment_mismatch', 'payment_not_paid', 'amount_not_available', 'mollie_400', 'mollie_404', 'mollie_422');
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n > 0;
 END; $function$;

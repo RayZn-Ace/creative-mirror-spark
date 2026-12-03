@@ -139,11 +139,40 @@ it('an attempt Mollie accepted cannot be closed as failed from outside; one it n
   const id = await withTickets(db);
   const first = await start(id);
   await record(first.refund_id, 'pending');
-  expect(await call('fail_order_refund', { p_refund: first.refund_id, p_code: 'not_created' })).toBe(false);
+  expect(await call('fail_order_refund', { p_refund: first.refund_id, p_code: 'mollie_422' })).toBe(false);
   expect((await one<any>('SELECT status FROM order_refunds WHERE id=$1', [first.refund_id])).status).toBe('requested');
   await record(first.refund_id, 'canceled');
   const second = await start(id);
   expect(await call('fail_order_refund', { p_refund: second.refund_id, p_code: 'mollie_422' })).toBe(true);
+  await untouched(id);
+});
+it('an attempt is never closed for elapsed time, a timeout or "not found": only an explicit refusal closes it', async () => {
+  const id = await withTickets(db);
+  const first = await start(id);
+  await db.query("UPDATE order_refunds SET created_at=now()-interval '400 days' WHERE id=$1", [first.refund_id]);
+  for (const code of ['not_created', 'timeout', 'not_found', 'expired', 'unknown', '', null, 'mollie_500', 'MOLLIE_422', 'mollie_422 '])
+    expect(await call('fail_order_refund', { p_refund: first.refund_id, p_code: code })).toBe(false);
+  expect(await one<any>('SELECT status,failure_code,completed_at FROM order_refunds WHERE id=$1', [first.refund_id])).toEqual({ status: 'requested', failure_code: null, completed_at: null });
+  await expect(start(id)).rejects.toThrow(/läuft bereits/);
+  expect((await call('open_order_refund', { p_order: id, p_actor: admin })).age_seconds).toBeUndefined();
+  await untouched(id);
+});
+it('SQL NULL never passes the database lock as a confirmed refund', async () => {
+  const id = await withTickets(db);
+  await expect(db.query("INSERT INTO order_refunds(order_id,provider_payment_id,amount_minor,currency,mode,requested_by,status,provider_status,provider_refund_id,completed_at) VALUES($1,'tr_fixture',2929,'EUR','full',$2,'refunded',NULL,'re_forged',now())", [id, admin])).rejects.toThrow(/order_refunds_final_needs_provider_refunded/);
+  const started = await start(id);
+  const forged = (set: string) => db.query(`UPDATE order_refunds SET ${set} WHERE id=$1`, [started.refund_id]);
+  // No provider status at all (still NULL right after the start).
+  expect((await one<any>('SELECT provider_status FROM order_refunds WHERE id=$1', [started.refund_id])).provider_status).toBeNull();
+  await expect(forged("status='refunded',provider_refund_id='re_forged',completed_at=now()")).rejects.toThrow(/order_refunds_final_needs_provider_refunded/);
+  await expect(forged("status='refunded',provider_status=NULL,provider_refund_id='re_forged',completed_at=now()")).rejects.toThrow(/order_refunds_final_needs_provider_refunded/);
+  await expect(forged("status='refunded',provider_status='refunded',provider_refund_id=NULL,completed_at=now()")).rejects.toThrow(/order_refunds_final_needs_provider_refunded/);
+  await expect(forged("status='refunded',provider_status='refunded',provider_refund_id='re_forged',completed_at=NULL")).rejects.toThrow(/order_refunds_final_needs_provider_refunded/);
+  // A NULL provider status handed to the single write path decides nothing either.
+  expect((await record(started.refund_id, null as any)).state).toBe('unknown');
+  await untouched(id);
+  // The order note needs a confirmed record as well: an unconfirmed one with NULL status does not count.
+  await expect(db.query("UPDATE orders SET refund_status='refunded',refunded_at=now(),refunded_amount_minor=2929 WHERE id=$1", [id])).rejects.toThrow(/bestätigter Erstattung/);
   await untouched(id);
 });
 it('the database itself refuses a final state without the provider confirmation', async () => {

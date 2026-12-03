@@ -3,7 +3,7 @@
 // database with the repository migrations. No Cloud data, no provider call, no mail.
 import type { PGlite } from '@electric-sql/pglite';
 import { beforeAll, beforeEach, afterAll, it, expect } from 'vitest';
-import { runRefund, NOT_CREATED_AFTER_SECONDS } from '../../supabase/functions/refund-order/flow';
+import { runRefund } from '../../supabase/functions/refund-order/flow';
 import { admin, stranger, createRefundDb, resetRefundDb, withTickets, rpcFor, fakeMollie } from './fixtures/refundHarness';
 let db: PGlite, order: string, mollie: ReturnType<typeof fakeMollie>;
 beforeAll(async () => { db = await createRefundDb(); }, 30000);
@@ -84,19 +84,68 @@ it('a lost answer is found again by reading, without a second payout', async () 
   expect((await run(false)).status).toBe('rejected'); // pressing "Erstatten" again is refused
   expect(mollie.state.posts).toBe(1); expect(mollie.state.refunds).toHaveLength(1);
 });
-it('a timeout before Mollie created anything is never retried by checking and is released only after the waiting time', async () => {
+const age = (interval: string) => db.query(`UPDATE order_refunds SET created_at=now()-interval '${interval}'`);
+const stillOpen = async (providerRefundId: string | null) => {
+  expect(await refund()).toMatchObject({ status: 'requested', failure_code: null, completed_at: null, provider_refund_id: providerRefundId });
+  expect(Number((await one<{ n: number }>('SELECT count(*) n FROM order_refunds')).n)).toBe(1);
+  await untouched();
+};
+it('an unclear payout request Mollie does not list stays open however long ago it was, and never frees a new start', async () => {
   mollie.state.post = 'never';
   expect((await run(false)).status).toBe('uncertain');
   mollie.state.post = 'ok';
-  expect((await run(true)).status).toBe('uncertain');
-  expect((await refund()).status).toBe('requested');
-  await db.query(`UPDATE order_refunds SET created_at=now()-interval '${NOT_CREATED_AFTER_SECONDS - 5} seconds'`);
-  expect((await run(true)).status).toBe('uncertain');
-  await db.query(`UPDATE order_refunds SET created_at=now()-interval '${NOT_CREATED_AFTER_SECONDS + 5} seconds'`);
-  expect(await run(true)).toMatchObject({ ok: false, status: 'rejected' });
-  expect(await refund()).toMatchObject({ status: 'failed', failure_code: 'not_created' });
-  await untouched();
+  for (const interval of ['1 minute', '16 minutes', '2 days', '400 days']) {
+    await age(interval);
+    const reply = await run(true);
+    expect(reply).toMatchObject({ ok: false, status: 'uncertain' });
+    expect(reply.message).toContain('bleibt offen'); expect(reply.message).not.toContain('neu starten');
+    await stillOpen(null);
+    // A new start is refused by the open attempt before any provider call.
+    const reads = mollie.state.reads;
+    const again = await run(false);
+    expect(again).toMatchObject({ ok: false, status: 'rejected' }); expect(again.message).toContain('läuft bereits');
+    expect(mollie.state.reads).toBe(reads);
+  }
   expect(mollie.state.posts).toBe(1); expect(mollie.state.refunds).toHaveLength(0);
+});
+it('a refund that shows up at Mollie only long after the unclear request is adopted, never paid a second time', async () => {
+  mollie.state.post = 'lost'; mollie.state.hidden = true; // Mollie created it, the answer was lost, the list is still empty
+  expect((await run(false)).status).toBe('uncertain');
+  mollie.state.post = 'ok';
+  await age('3 days');
+  expect((await run(true)).status).toBe('uncertain');
+  await stillOpen(null);
+  expect((await run(false)).status).toBe('rejected');
+  mollie.state.hidden = false; // now it appears, with this record's id
+  expect((await run(true)).status).toBe('pending');
+  await stillOpen('re_fixture1');
+  mollie.state.refunds[0].status = 'refunded';
+  expect(await run(true)).toEqual({ ok: true, status: 'refunded', amount_minor: 2929, currency: 'EUR', cancelled_tickets: 1 });
+  expect(await ticketStates()).toEqual(['cancelled', 'checked_in']);
+  expect(mollie.state.posts).toBe(1); expect(mollie.state.refunds).toHaveLength(1);
+  expect(Number((await one<{ n: number }>('SELECT count(*) n FROM order_refunds')).n)).toBe(1);
+});
+it('a 404 for a refund Mollie had already accepted keeps the attempt open and blocked', async () => {
+  expect((await run(false)).status).toBe('pending');
+  mollie.state.hidden = true;
+  await age('30 days');
+  expect(await run(true)).toMatchObject({ ok: false, status: 'uncertain' });
+  await stillOpen('re_fixture1');
+  expect((await refund()).provider_status).toBe('queued');
+  expect((await run(false)).status).toBe('rejected');
+  expect(mollie.state.posts).toBe(1);
+});
+it('two starts at the same moment send one payout request; the second is refused, also after the first stayed unclear', async () => {
+  mollie.state.post = 'never';
+  const replies = await Promise.all([run(false), run(false)]);
+  expect(replies.map(r => r.status).sort()).toEqual(['rejected', 'uncertain']);
+  expect(mollie.state.posts).toBe(1);
+  mollie.state.post = 'ok';
+  await age('2 days');
+  const later = await Promise.all([run(false), run(true), run(false)]);
+  expect(later.map(r => r.status)).toEqual(['rejected', 'uncertain', 'rejected']);
+  expect(mollie.state.posts).toBe(1);
+  await stillOpen(null);
 });
 it('an unreachable or keyless provider during a check changes nothing', async () => {
   await run(false);

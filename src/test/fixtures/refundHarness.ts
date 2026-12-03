@@ -64,6 +64,8 @@ export function fakeMollie(orderId: string, paymentId = 'tr_fixture') {
     posts: 0, reads: 0, refunds: [] as any[], createStatus: 'queued',
     /** 'lost' = created but the answer never arrives; 'never' = timeout before Mollie created anything. */
     post: 'ok' as 'ok' | 'lost' | 'never' | 'refuse', offline: false,
+    /** Mollie holds the refund but does not show it yet: empty list, 404 for the single refund. */
+    hidden: false,
     payment: { id: paymentId, status: 'paid', metadata: { order_id: orderId }, amount: { value: '29.29', currency: 'EUR' }, amountRemaining: { value: '29.29', currency: 'EUR' } } as any,
   };
   const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -83,8 +85,8 @@ export function fakeMollie(orderId: string, paymentId = 'tr_fixture') {
     if (init?.method && init.method !== 'GET') throw new Error('unexpected method');
     state.reads++;
     if (path === `/payments/${paymentId}`) return answer(state.payment);
-    if (path === `/payments/${paymentId}/refunds?limit=250`) return answer({ _embedded: { refunds: state.refunds }, _links: {} });
-    const found = state.refunds.find(refund => path === `/payments/${paymentId}/refunds/${refund.id}`);
+    if (path === `/payments/${paymentId}/refunds?limit=250`) return answer({ _embedded: { refunds: state.hidden ? [] : state.refunds }, _links: {} });
+    const found = !state.hidden && state.refunds.find(refund => path === `/payments/${paymentId}/refunds/${refund.id}`);
     return found ? answer(found) : answer({}, 404);
   }) as unknown as typeof fetch;
   return { state, request };

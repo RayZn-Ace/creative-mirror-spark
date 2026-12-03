@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Isolated local PostgreSQL only (temporary Unix socket): no Cloud connection, provider, mail or scanner.
-// Real parallel sessions against exactly the repository migrations plus the pending refund change.
+// Real parallel sessions against the full repository migration chain plus the pending refund change.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
@@ -20,23 +20,37 @@ try {
   command('pg_ctl', ['-D', join(dir, 'data'), '-l', join(dir, 'server.log'), '-o', `-h '' -k ${dir} -p 55440`, '-w', 'start']); started = true;
   const options = { host: dir, port: 55440, username: user, database: 'postgres', max: 1, connect_timeout: 5, onnotice: () => {} };
   control = postgres(options); a = postgres(options); b = postgres(options);
-  await control.unsafe(read('../src/test/fixtures/security.sql'));
-  await control.unsafe(`CREATE SCHEMA cron; CREATE TABLE cron.fixture_job(id bigint primary key,active boolean); INSERT INTO cron.fixture_job VALUES(1,false); CREATE FUNCTION cron.alter_job(job_id bigint,active boolean) RETURNS void LANGUAGE sql AS $$ UPDATE cron.fixture_job SET active=$2 WHERE id=$1 $$;`);
-  const applied = [];
-  for (const name of readdirSync(new URL('../drizzle/migrations/', import.meta.url)).filter(n => /^\d{4}_.*\.sql$/.test(n)).sort().filter(n => n >= '0002' && n < '0016')) {
-    if (/private_reservation_job_grants/.test(name)) await control.unsafe('GRANT ALL ON reservation_job_control TO anon,authenticated');
-    if (/private_order_refund_grants/.test(name)) await control.unsafe('GRANT ALL ON order_refunds TO anon,authenticated');
-    await control.unsafe(read(`../drizzle/migrations/${name}`)); applied.push(name.slice(0, 4));
-  }
+  // The whole chain, verbatim from the repository: the pre-Drizzle baseline (supabase/migrations), then
+  // drizzle/migrations 0000-0016 in journal order, then the pending candidate. No project schema fixture.
+  await control.unsafe(`ALTER DATABASE postgres SET search_path = "$user", public, extensions`);
+  await Promise.all([a.end(), b.end(), control.end()]);
+  control = postgres(options); a = postgres(options); b = postgres(options);
+  await control.unsafe(read('./fixtures/hosted-platform.sql'));
+  const files = dir => readdirSync(new URL(dir, import.meta.url)).filter(n => n.endsWith('.sql')).sort();
+  // Accounts that already existed when a baseline file granted them a role (ids as written in that file).
+  const baseline = files('../supabase/migrations/');
+  for (const name of baseline) for (const [, id] of read(`../supabase/migrations/${name}`).matchAll(/INSERT INTO public\.user_roles \(user_id, role\) VALUES \('([0-9a-f-]{36})'/g))
+    await control`INSERT INTO auth.users(id, email) VALUES (${id}, 'fixture-account@example.invalid') ON CONFLICT DO NOTHING`;
+  // The baseline was not written to be replayed on an empty database: a file that fails is skipped whole and named.
+  const skipped = [];
+  for (const name of baseline) try { await control.unsafe(read(`../supabase/migrations/${name}`)); } catch (e) { skipped.push(`${name}: ${e.message}`); }
+  assert.ok(skipped.every(line => /already exists/.test(line)), `baseline file failed for another reason:\n${skipped.join('\n')}`);
+  const journal = JSON.parse(read('../drizzle/migrations/meta/_journal.json')).entries.map(e => e.tag);
+  assert.deepEqual(files('../drizzle/migrations/').map(n => n.replace(/\.sql$/, '')), journal);
+  assert.equal(journal.length, 17); assert.match(journal[16], /^0016_/);
+  // Strict from here on: any error in 0000-0016 or the candidate ends the run.
+  for (const tag of journal) await control.unsafe(read(`../drizzle/migrations/${tag}.sql`));
   await control.unsafe(read('../drizzle/pending/refund_final_provider_state.sql'));
-  console.log(`Migrations applied: ${applied.join(' ')} + pending/refund_final_provider_state.sql on ${(await control`SHOW server_version`)[0].server_version}`);
+  console.log(`Applied on PostgreSQL ${(await control`SHOW server_version`)[0].server_version}: ${baseline.length - skipped.length}/${baseline.length} baseline files, drizzle ${journal[0].slice(0, 4)}-${journal[16].slice(0, 4)} (${journal.length} files, all), pending/refund_final_provider_state.sql`);
+  for (const line of skipped) console.log(`Baseline file skipped: ${line}`);
   const event = '11111111-1111-4111-8111-111111111111', cat = '22222222-2222-4222-8222-222222222222', admin = '66666666-6666-4666-8666-666666666666';
   let order;
   const setup = async () => {
-    await control.unsafe('TRUNCATE order_refunds,events,ticket_categories,orders,tickets,user_roles');
-    await control`INSERT INTO events(id,title,date,status,is_16plus) VALUES(${event},'Fixture',CURRENT_DATE+7,'published',true)`;
+    await control.unsafe('TRUNCATE order_refunds,events,ticket_categories,orders,tickets,user_roles CASCADE');
+    await control`INSERT INTO auth.users(id, email) VALUES (${admin}, 'fixture-admin@example.invalid') ON CONFLICT DO NOTHING`;
+    await control`INSERT INTO events(id,title,slug,date,status,is_16plus) VALUES(${event},'Fixture','fixture',CURRENT_DATE+7,'published',true)`;
     await control`INSERT INTO ticket_categories(id,event_id,name,price,max_capacity,group_size) VALUES(${cat},${event},'Fixture',12.90,2,1)`;
-    await control`INSERT INTO user_roles(user_id,role) VALUES(${admin},'admin')`;
+    await control`INSERT INTO user_roles(user_id,role) VALUES(${admin},'admin') ON CONFLICT DO NOTHING`;
     order = (await control`INSERT INTO orders(email,name,event_id,items,total_amount,service_fee,insurance_fee,currency,provider_amount_minor,status,payment_provider,mollie_payment_id,paid_at)
       VALUES('fixture@example.invalid','Fixture',${event},${control.json([{ ticketId: cat, quantity: 2, group_size: 1 }])},29.29,2.49,1.00,'EUR',2929,'paid','mollie','tr_fixture',now()) RETURNING id`)[0].id;
     await control`INSERT INTO tickets(order_id,event_id,ticket_category_id,holder_email,qr_code,status) VALUES(${order},${event},${cat},'fixture@example.invalid','QR1','valid'),(${order},${event},${cat},'fixture@example.invalid','QR2','checked_in')`;
@@ -78,10 +92,43 @@ try {
 
   await setup();
   const second = (await start(control))[0].r.refund_id;
-  const race = values(await overlap(tx => record(tx, second, 'refunded'), tx => tx`SELECT fail_order_refund(${second},'not_created') r`));
+  const race = values(await overlap(tx => record(tx, second, 'refunded'), tx => tx`SELECT fail_order_refund(${second},'mollie_422') r`));
   assert.equal(race[0].state, 'refunded'); assert.equal(race[1], false);
   assert.equal((await control`SELECT status FROM order_refunds`)[0].status, 'refunded');
-  console.log('PASS: final confirmation vs. closing as "not created": the confirmed refund wins, nothing is released for a second payout');
+  console.log('PASS: final confirmation vs. a refusal arriving at the same moment: the confirmed refund wins, nothing is released for a second payout');
+
+  // Unclear payout request, long ago, nothing known at Mollie: stays open and keeps every new start out.
+  await setup();
+  const stale = (await start(control))[0].r.refund_id;
+  await control`UPDATE order_refunds SET created_at = now() - interval '400 days' WHERE id = ${stale}`;
+  for (const code of ['not_created', 'timeout', 'not_found', null]) assert.equal((await control`SELECT fail_order_refund(${stale},${code}) r`)[0].r, false);
+  const blocked = await overlap(start, start);
+  assert.deepEqual(blocked.map(r => r.status), ['rejected', 'rejected']);
+  for (const r of blocked) assert.match(r.reason.message, /läuft bereits/);
+  const open = (await control`SELECT status,failure_code,completed_at,provider_refund_id FROM order_refunds`);
+  assert.deepEqual([...open].map(r => ({ ...r })), [{ status: 'requested', failure_code: null, completed_at: null, provider_refund_id: null }]);
+  assert.deepEqual(await tickets(), ['valid', 'checked_in']);
+  console.log('PASS: open attempt 400 days old without provider id: cannot be closed for time/timeout/not-found; two parallel new starts are both refused; one record, tickets untouched');
+
+  // The matching refund shows up late, while another admin presses "Erstatten" at the same moment.
+  const late = await overlap(tx => record(tx, stale, 'refunded'), start);
+  assert.equal(late[0].status, 'fulfilled'); assert.equal(late[0].value[0].r.state, 'refunded');
+  assert.equal(late[1].status, 'rejected'); assert.match(late[1].reason.message, /bereits erstattet/);
+  assert.equal(await count(), 1); assert.deepEqual(await tickets(), ['cancelled', 'checked_in']);
+  console.log('PASS: late matching refund is adopted by the old attempt while a parallel new start is refused: one record, one payout reference');
+
+  // SQL NULL must never pass the integrity rule as a confirmed refund.
+  await setup();
+  const forged = (await start(control))[0].r.refund_id;
+  const refused = async query => { await assert.rejects(query, e => e.code === '23514' && e.constraint_name === 'order_refunds_final_needs_provider_refunded'); };
+  await refused(control`UPDATE order_refunds SET status='refunded', provider_refund_id='re_forged', completed_at=now() WHERE id=${forged}`);
+  await refused(control`UPDATE order_refunds SET status='refunded', provider_status=NULL, provider_refund_id='re_forged', completed_at=now() WHERE id=${forged}`);
+  await refused(control`UPDATE order_refunds SET status='refunded', provider_status='refunded', provider_refund_id=NULL, completed_at=now() WHERE id=${forged}`);
+  await refused(control`UPDATE order_refunds SET status='refunded', provider_status='refunded', provider_refund_id='re_forged', completed_at=NULL WHERE id=${forged}`);
+  await assert.rejects(control`UPDATE orders SET refund_status='refunded', refunded_at=now(), refunded_amount_minor=2929 WHERE id=${order}`, /bestätigter Erstattung/);
+  assert.equal((await control`SELECT status FROM order_refunds`)[0].status, 'requested');
+  assert.deepEqual(await tickets(), ['valid', 'checked_in']);
+  console.log('PASS: database lock: status refunded with provider status NULL, missing provider id or missing timestamp is refused (23514); no order note without a confirmed record');
 
   await setup();
   const third = (await start(control))[0].r.refund_id;
