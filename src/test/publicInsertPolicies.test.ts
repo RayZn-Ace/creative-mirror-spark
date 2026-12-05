@@ -11,6 +11,12 @@ const migration = () => {
   if (!file) throw new Error('bounded public insert migration not found');
   return readFileSync(new URL(file, dir), 'utf8');
 };
+// Live keeps the bounded U18 rule as RESTRICTIVE (it only narrows); this later migration adds the rule that allows the insert.
+const u18InsertPath = () => {
+  const file = readdirSync(dir).find((f) => f.endsWith('_u18_forms_public_insert_path.sql'));
+  if (!file) throw new Error('u18 public insert path migration not found');
+  return readFileSync(new URL(file, dir), 'utf8');
+};
 const admin = '66666666-6666-4666-8666-666666666666';
 const ticket = '77777777-7777-4777-8777-777777777777';
 const tables = ['support_tickets', 'support_messages', 'lounge_bookings', 'muttizettel_submissions', 'page_visits', 'tracking_event_logs', 'u18_forms', 'waitlist'];
@@ -45,7 +51,7 @@ CREATE POLICY "Anyone can insert muttizettel submissions" ON public.muttizettel_
 CREATE POLICY "Anyone can insert page visits" ON public.page_visits FOR INSERT TO public WITH CHECK (true);
 CREATE POLICY "Anyone can insert event logs" ON public.tracking_event_logs FOR INSERT TO public WITH CHECK (true);
 CREATE POLICY "Anyone can submit u18 form" ON public.u18_forms FOR INSERT TO public WITH CHECK (true);
-CREATE POLICY "Bounded U18 public submissions" ON public.u18_forms FOR INSERT TO anon, authenticated WITH CHECK (length(trim(parent_name)) BETWEEN 1 AND 100 AND length(trim(minor_name)) BETWEEN 1 AND 100 AND length(parent_address) BETWEEN 1 AND 500 AND length(minor_address) BETWEEN 1 AND 500 AND length(parent_phone) BETWEEN 1 AND 100 AND length(minor_phone) BETWEEN 1 AND 100 AND length(email) <= 255);
+CREATE POLICY "Bounded U18 public submissions" ON public.u18_forms AS RESTRICTIVE FOR INSERT TO anon, authenticated WITH CHECK (length(trim(parent_name)) BETWEEN 1 AND 100 AND length(trim(minor_name)) BETWEEN 1 AND 100 AND length(parent_address) BETWEEN 1 AND 500 AND length(minor_address) BETWEEN 1 AND 500 AND length(parent_phone) BETWEEN 1 AND 100 AND length(minor_phone) BETWEEN 1 AND 100 AND length(email) <= 255);
 CREATE POLICY "Anyone can insert waitlist" ON public.waitlist FOR INSERT TO public WITH CHECK (true);
 `;
 
@@ -71,6 +77,7 @@ beforeAll(async () => {
   db = new PGlite();
   await db.exec(fixture);
   await db.exec(migration());
+  if (!process.env.U18_WITHOUT_INSERT_PATH) await db.exec(u18InsertPath());
   await db.query('INSERT INTO admins VALUES($1)', [admin]);
 }, 30000);
 afterAll(async () => { await db.close(); });
@@ -114,6 +121,19 @@ describe('bounded public insert rules', () => {
   it('enforces the bounded U18 rule once the unconditional one is gone', async () => {
     await denied('u18_forms', { ...u18, parent_name: '   ' });
     await denied('u18_forms', { ...u18, minor_address: 'x'.repeat(501) });
+  });
+  it('lets visitors and signed-in users submit a U18 form but never read, change or delete one', async () => {
+    await insert('u18_forms', u18);
+    expect((await db.query('SELECT * FROM u18_forms')).rows).toHaveLength(0);
+    expect((await db.query("UPDATE u18_forms SET parent_name='x'")).affectedRows).toBe(0);
+    expect((await db.query('DELETE FROM u18_forms')).affectedRows).toBe(0);
+    await db.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${id}'`);
+    await insert('u18_forms', u18);
+    expect((await db.query('SELECT * FROM u18_forms')).rows).toHaveLength(0);
+    await db.exec('RESET ROLE');
+    expect((await db.query('SELECT * FROM u18_forms')).rows).toHaveLength(2);
+    const p = await db.query<{ n: number }>("SELECT count(*)::int n FROM pg_policies WHERE tablename='u18_forms' AND cmd='INSERT' AND permissive='PERMISSIVE' AND with_check<>'true'");
+    expect(p.rows[0].n).toBe(1);
   });
   it('rejects implausible waitlist addresses', async () => {
     for (const email of ['x', 'no-at.example', 'a b@example.invalid', 'x'.repeat(250) + '@example.invalid']) await denied('waitlist', { event_id: id, email });

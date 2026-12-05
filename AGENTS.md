@@ -21,3 +21,4 @@
 - Schema changes that must not reach Cloud yet live as verbatim SQL in drizzle/pending/ and are loaded by tests from there; apply them through the migration tool before deploying code that needs them.
 
 - Public INSERT policies on form/tracking tables carry bounded WITH CHECK predicates (default status, no admin fields, length limits) and never `true`; permissive policies are OR-ed, so one unconditional rule voids every stricter one on the same table.
+- A RESTRICTIVE policy only narrows: every public write path keeps exactly one bounded PERMISSIVE policy beside it, and test fixtures declare policies with the live kind (AS RESTRICTIVE), because a mismatched fixture once hid a fully blocked form.
