@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -165,7 +166,7 @@ const ScannerAdmin = () => {
   };
 
   const copyLink = (token: string) => {
-    const url = `${window.location.origin}/scan?token=${token}`;
+    const url = `${publicOrigin()}/scan?token=${token}`;
     navigator.clipboard.writeText(url);
     toast({ title: "Link kopiert!" });
   };

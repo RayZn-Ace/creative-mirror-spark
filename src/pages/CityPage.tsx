@@ -1347,7 +1347,12 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
         window.location.href = data.checkoutUrl;
         // The installed app hands the payment page to the phone's browser and stays open here:
         // release the button. Pressing it again reuses this purchase attempt, never a second order.
-        if (inApp) { setPaymentHandedOff(true); setCheckoutLoading(false); }
+        if (inApp) { setPaymentHandedOff(true); setCheckoutOrderId(data.orderId ?? null); setCheckoutLoading(false); }
+      } else if (data?.orderId && inApp) {
+        // The app has the order page itself: show its link instead of leaving for the browser with a stuck button.
+        setCheckoutOrderId(data.orderId);
+        setCheckoutError("Für diesen Kauf gibt es bereits eine Bestellung. Prüfe oben ihren Status, bevor du erneut kaufst.");
+        setCheckoutLoading(false);
       } else if (data?.orderId) {
         window.location.href = `${redirectBase}/bestellung/${encodeURIComponent(data.orderId)}`;
       } else {
