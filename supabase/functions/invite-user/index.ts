@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { linkOrigin } from "../_shared/paymentSafety.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -80,9 +81,7 @@ Deno.serve(async (req) => {
     }
 
     // Build redirect URL – use the origin from the request (admin panel URL)
-    const origin = req.headers.get("origin") 
-      || req.headers.get("referer")?.replace(/\/[^/]*$/, "")
-      || "https://nightlifeticket.app";
+    const origin = linkOrigin(req);
     const redirectTo = `${origin}/admin/register`;
 
     console.log("Invite redirect URL:", redirectTo);

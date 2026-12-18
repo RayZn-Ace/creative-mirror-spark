@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -1288,8 +1289,7 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
       });
 
     const currency = getCurrencyForCity(event.city);
-    const redirectBase = /^(capacitor|ionic):/.test(window.location.protocol) || window.location.hostname === "localhost"
-      ? "https://nightlifeticket.app" : window.location.origin;
+    const redirectBase = publicOrigin();
 
     // Save or clear checkout info
     if (saveInfo) {

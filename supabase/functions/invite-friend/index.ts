@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { linkOrigin } from "../_shared/paymentSafety.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -69,11 +70,8 @@ Deno.serve(async (req) => {
       (user.email || "Ein Freund").split("@")[0];
     const refCode = inviterProfile?.referral_code || "";
 
-    const origin =
-      req.headers.get("origin") ||
-      req.headers.get("referer")?.replace(/\/[^/]*$/, "") ||
-      "https://nightlifeticket.app";
-    const inviteLink = `${origin}/auth/register${refCode ? `?ref=${encodeURIComponent(refCode)}` : ""}`;
+    const origin = linkOrigin(req);
+    const inviteLink = `${origin}/register${refCode ? `?ref=${encodeURIComponent(refCode)}` : ""}`;
 
     if (!resendApiKey) throw new Error("E-Mail-Versand nicht konfiguriert");
 

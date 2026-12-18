@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe,it,expect,vi } from 'vitest';
-import { checkoutInput,appOrigin,effectiveEvent,amountMinor,generateQRCode,stripeSignature } from '../../supabase/functions/_shared/paymentSafety';
+import { checkoutInput,appOrigin,linkOrigin,effectiveEvent,amountMinor,generateQRCode,stripeSignature } from '../../supabase/functions/_shared/paymentSafety';
 import { scannerCall } from '../lib/scannerSession';
 const input={email:'synthetic@example.invalid',eventId:'11111111-1111-4111-8111-111111111111',items:[{ticketId:'22222222-2222-4222-8222-222222222222',quantity:1,priceEur:0,name:'Injected',group_size:100}],currency:'EUR'};
 describe('checkout boundaries',()=>{
@@ -11,6 +11,7 @@ describe('checkout boundaries',()=>{
  it('rejects unknown redirect origins and lookalike hosts',()=>{expect(()=>appOrigin('https://nightlifeticket.app.evil.invalid')).toThrow();expect(()=>appOrigin('https://nightlifeticket.app/path')).toThrow();expect(appOrigin('https://nightlifeticket.app')).toBe('https://nightlifeticket.app');});
  it('sends older app builds back to the website instead of rejecting their webview origin',()=>{for(const o of ['capacitor://localhost','ionic://localhost','http://localhost','https://localhost'])expect(appOrigin(o)).toBe('https://nightlifeticket.app');expect(checkoutInput({...input,redirectBase:'capacitor://localhost'}).origin).toBe('https://nightlifeticket.app');});
  it('still rejects other app-like or local origins',()=>{for(const o of ['capacitor://evil.invalid','capacitor://localhost/x','http://localhost:3000','http://localhost.evil.invalid','file://localhost'])expect(()=>appOrigin(o)).toThrow();});
+ it('builds e-mail links for the website when the request comes from the app, an unknown site or without headers',()=>{const req=(h:Record<string,string>)=>({headers:{get:(n:string)=>h[n]??null}});for(const h of [{origin:'capacitor://localhost'},{origin:'https://evil.invalid'},{referer:'capacitor://localhost/'},{referer:'not a url'},{}])expect(linkOrigin(req(h))).toBe('https://nightlifeticket.app');expect(linkOrigin(req({origin:'https://nightlife.smeanet.de'}))).toBe('https://nightlife.smeanet.de');expect(linkOrigin(req({referer:'https://nightlife.smeanet.de/admin/users'}))).toBe('https://nightlife.smeanet.de');});
  it('rejects event override on a scoped scanner',()=>expect(()=>effectiveEvent('event-a','event-b')).toThrow());
  it('keeps scoped and explicitly all-event scanner behavior',()=>{expect(effectiveEvent('event-a',null)).toBe('event-a');expect(effectiveEvent(null,'event-b')).toBe('event-b');});
  it('rounds provider amounts to concrete minor units',()=>{expect(amountMinor(10,'EUR')).toBe(1000);expect(amountMinor(10,'CHF')).toBe(940);});

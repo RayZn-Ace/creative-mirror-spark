@@ -1,15 +1,23 @@
 export class InputError extends Error {}
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const RATES: Record<string, number> = { EUR: 1, USD: 1.08, GBP: .86, CHF: .94, PLN: 4.32, CZK: 25.2, HUF: 395, RON: 4.97, BGN: 1.96, DKK: 7.46, NOK: 11.5, SEK: 11.2, TRY: 35.5, JPY: 163, KRW: 1450, CNY: 7.85, THB: 37.5, BRL: 5.45, CAD: 1.48, AUD: 1.66, AED: 3.97 };
+const WEBSITE = 'https://nightlifeticket.app';
+const ALLOWED_ORIGINS = [WEBSITE, 'https://nightlife.smeanet.de', 'https://creative-mirror-spark.lovable.app', 'https://project--f082f45b-a1db-4d21-8075-e707c6f2e4d6.lovable.app', 'https://project--f082f45b-a1db-4d21-8075-e707c6f2e4d6-dev.lovable.app', 'https://id-preview--f082f45b-a1db-4d21-8075-e707c6f2e4d6.lovable.app'];
+// Installed app builds from before the client-side mapping still send their webview origin.
+// It is never used as a target: links and payment returns always go to the website.
+const APP_WEBVIEW_ORIGINS = ['capacitor://localhost', 'ionic://localhost', 'http://localhost', 'https://localhost'];
 export function appOrigin(value: unknown): string {
-  const origin = value ?? 'https://nightlifeticket.app';
+  const origin = value ?? WEBSITE;
   if (typeof origin !== 'string') throw new InputError('Ungültige Rückkehradresse.');
-  // Installed app builds from before the client-side mapping still send their webview origin.
-  // It is never used as a target: the buyer always returns to the website.
-  if (['capacitor://localhost', 'ionic://localhost', 'http://localhost', 'https://localhost'].includes(origin)) return 'https://nightlifeticket.app';
-  const allowed = ['https://nightlifeticket.app', 'https://nightlife.smeanet.de', 'https://creative-mirror-spark.lovable.app', 'https://project--f082f45b-a1db-4d21-8075-e707c6f2e4d6.lovable.app', 'https://project--f082f45b-a1db-4d21-8075-e707c6f2e4d6-dev.lovable.app', 'https://id-preview--f082f45b-a1db-4d21-8075-e707c6f2e4d6.lovable.app'];
-  if (!allowed.includes(origin)) throw new InputError('Unbekannte Rückkehradresse.');
+  if (APP_WEBVIEW_ORIGINS.includes(origin)) return WEBSITE;
+  if (!ALLOWED_ORIGINS.includes(origin)) throw new InputError('Unbekannte Rückkehradresse.');
   return origin;
+}
+/** Origin for links in e-mails: the caller's own known site, otherwise the website (app webviews, unknown or missing headers). */
+export function linkOrigin(req: { headers: { get(name: string): string | null } }): string {
+  let origin = req.headers.get('origin');
+  if (!origin) { try { origin = new URL(req.headers.get('referer') ?? '').origin; } catch { origin = null; } }
+  return origin && ALLOWED_ORIGINS.includes(origin) ? origin : WEBSITE;
 }
 export function checkoutInput(body: unknown) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InputError('Bitte prüfe deine Bestelldaten.');

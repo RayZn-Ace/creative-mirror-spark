@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,7 @@ export default function ReferralWidget() {
     })();
   }, [user]);
 
-  const shareUrl = code ? `${window.location.origin}/register?ref=${code}` : "";
+  const shareUrl = code ? `${publicOrigin()}/register?ref=${code}` : "";
 
   const copy = async (text: string) => {
     await navigator.clipboard.writeText(text);
