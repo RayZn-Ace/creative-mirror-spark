@@ -4,6 +4,9 @@ export const RATES: Record<string, number> = { EUR: 1, USD: 1.08, GBP: .86, CHF:
 export function appOrigin(value: unknown): string {
   const origin = value ?? 'https://nightlifeticket.app';
   if (typeof origin !== 'string') throw new InputError('Ungültige Rückkehradresse.');
+  // Installed app builds from before the client-side mapping still send their webview origin.
+  // It is never used as a target: the buyer always returns to the website.
+  if (['capacitor://localhost', 'ionic://localhost', 'http://localhost', 'https://localhost'].includes(origin)) return 'https://nightlifeticket.app';
   const allowed = ['https://nightlifeticket.app', 'https://nightlife.smeanet.de', 'https://creative-mirror-spark.lovable.app', 'https://project--f082f45b-a1db-4d21-8075-e707c6f2e4d6.lovable.app', 'https://project--f082f45b-a1db-4d21-8075-e707c6f2e4d6-dev.lovable.app', 'https://id-preview--f082f45b-a1db-4d21-8075-e707c6f2e4d6.lovable.app'];
   if (!allowed.includes(origin)) throw new InputError('Unbekannte Rückkehradresse.');
   return origin;

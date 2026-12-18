@@ -9,6 +9,8 @@ describe('checkout boundaries',()=>{
  it('accepts 99 tickets',()=>expect(checkoutInput({...input,items:[{...input.items[0],quantity:99}]}).items[0].quantity).toBe(99));
  it('rejects duplicate categories',()=>expect(()=>checkoutInput({...input,items:[...input.items,...input.items]})).toThrow());
  it('rejects unknown redirect origins and lookalike hosts',()=>{expect(()=>appOrigin('https://nightlifeticket.app.evil.invalid')).toThrow();expect(()=>appOrigin('https://nightlifeticket.app/path')).toThrow();expect(appOrigin('https://nightlifeticket.app')).toBe('https://nightlifeticket.app');});
+ it('sends older app builds back to the website instead of rejecting their webview origin',()=>{for(const o of ['capacitor://localhost','ionic://localhost','http://localhost','https://localhost'])expect(appOrigin(o)).toBe('https://nightlifeticket.app');expect(checkoutInput({...input,redirectBase:'capacitor://localhost'}).origin).toBe('https://nightlifeticket.app');});
+ it('still rejects other app-like or local origins',()=>{for(const o of ['capacitor://evil.invalid','capacitor://localhost/x','http://localhost:3000','http://localhost.evil.invalid','file://localhost'])expect(()=>appOrigin(o)).toThrow();});
  it('rejects event override on a scoped scanner',()=>expect(()=>effectiveEvent('event-a','event-b')).toThrow());
  it('keeps scoped and explicitly all-event scanner behavior',()=>{expect(effectiveEvent('event-a',null)).toBe('event-a');expect(effectiveEvent(null,'event-b')).toBe('event-b');});
  it('rounds provider amounts to concrete minor units',()=>{expect(amountMinor(10,'EUR')).toBe(1000);expect(amountMinor(10,'CHF')).toBe(940);});
