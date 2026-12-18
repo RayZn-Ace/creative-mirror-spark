@@ -1,6 +1,6 @@
-import { publicOrigin } from "@/lib/publicOrigin";
+import { publicOrigin, inInstalledApp, websiteUrl } from "@/lib/publicOrigin";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, MessageCircle, Instagram, Timer, MapPin, X, ArrowRight, Sun, ArrowLeft } from "lucide-react";
 import { AdDisplay } from "@/components/AdDisplay";
@@ -1145,6 +1145,9 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
+  const [paymentHandedOff, setPaymentHandedOff] = useState(false);
+  const { pathname } = useLocation();
+  const inApp = inInstalledApp();
   const stock = useTicketInventory(event.id);
   const groupSizes = useRef(new Map<string, number>());
   const manualSoldOut = useRef(new Set<string>());
@@ -1342,6 +1345,9 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
       }
       if (data?.checkoutUrl) {
         window.location.href = data.checkoutUrl;
+        // The installed app hands the payment page to the phone's browser and stays open here:
+        // release the button. Pressing it again reuses this purchase attempt, never a second order.
+        if (inApp) { setPaymentHandedOff(true); setCheckoutLoading(false); }
       } else if (data?.orderId) {
         window.location.href = `${redirectBase}/bestellung/${encodeURIComponent(data.orderId)}`;
       } else {
@@ -1473,6 +1479,16 @@ const CityTicketWidget = ({ event, allEvents, citySlug, t }: { event: CityEvent;
               </label>
               {checkoutError && !couponBlocked && (
                 <p className="text-xs font-semibold" style={{ color: "hsl(0 70% 60%)" }}>{checkoutError}</p>
+              )}
+              {inApp && paymentHandedOff && (
+                <p data-testid="app-payment-handoff" className="text-xs font-semibold" style={{ color: "hsl(0 0% 100%)" }}>
+                  Die Zahlung wurde in deinem Browser geöffnet. Schließe sie dort ab – deine Tickets kommen per E-Mail. „Jetzt bezahlen“ öffnet dieselbe Zahlung noch einmal.
+                </p>
+              )}
+              {inApp && checkoutError && !couponBlocked && !checkoutOrderId && !paymentHandedOff && (
+                <a data-testid="app-browser-fallback" href={websiteUrl(pathname)} target="_blank" rel="noopener noreferrer" className="block text-xs font-semibold underline" style={{ color: "hsl(0 0% 100%)" }}>
+                  Klappt es in der App nicht? Diese Veranstaltung im Browser öffnen
+                </a>
               )}
               {!couponDecision.ok && (
                 <div data-testid="coupon-checkout-block" className="space-y-2 rounded-xl px-3 py-2" style={{ background: "hsl(0 80% 60% / 0.12)", border: "1px solid hsl(0 80% 60% / 0.35)" }}>
