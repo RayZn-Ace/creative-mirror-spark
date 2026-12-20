@@ -38,6 +38,13 @@ type MediaItem = {
   video_url: string | null;
 };
 
+// Storage rejections arrive as English text; say what the admin can do about it.
+const uploadReason = (message: string) =>
+  /size|large|exceed/i.test(message) ? "Datei ist zu groß (maximal 50 MB)"
+  : /mime|type/i.test(message) ? "Dateityp wird nicht unterstützt (JPG, PNG, WEBP, GIF, HEIC)"
+  : /policy|unauthor|denied|jwt/i.test(message) ? "keine Berechtigung – bitte neu anmelden"
+  : message || "unbekannter Fehler";
+
 const MediaAdmin = () => {
   const queryClient = useQueryClient();
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
@@ -195,6 +202,9 @@ const MediaAdmin = () => {
     try {
       const currentCount = mediaItems.length;
       let firstUrl = "";
+      let done = 0;
+      const failed: string[] = [];
+      // One rejected file must not stop the rest of the batch.
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const ext = file.name.split(".").pop();
@@ -203,29 +213,39 @@ const MediaAdmin = () => {
         const { error: uploadError } = await supabase.storage
           .from("media-photos")
           .upload(path, file);
-        if (uploadError) throw uploadError;
+        if (uploadError) { failed.push(`${file.name}: ${uploadReason(uploadError.message)}`); continue; }
 
         const { data: urlData } = supabase.storage.from("media-photos").getPublicUrl(path);
-        if (i === 0) firstUrl = urlData.publicUrl;
 
-        await supabase.from("media_photos").insert({
+        const { error: rowError } = await supabase.from("media_photos").insert({
           album_id: selectedAlbum.id,
           image_url: urlData.publicUrl,
-          sort_order: currentCount + i,
+          sort_order: currentCount + done,
           media_type: "photo",
         });
+        if (rowError) { failed.push(`${file.name}: konnte nicht ins Album eingetragen werden`); continue; }
+        if (!firstUrl) firstUrl = urlData.publicUrl;
+        done++;
       }
 
-      // Update photo count & set cover if none
-      const updates: { photo_count: number; cover_image_url?: string } = { photo_count: currentCount + files.length };
-      if (!selectedAlbum.cover_image_url && firstUrl) {
-        updates.cover_image_url = firstUrl;
+      if (done > 0) {
+        // Update photo count & set cover if none
+        const updates: { photo_count: number; cover_image_url?: string } = { photo_count: currentCount + done };
+        if (!selectedAlbum.cover_image_url && firstUrl) {
+          updates.cover_image_url = firstUrl;
+        }
+        await supabase.from("media_albums").update(updates).eq("id", selectedAlbum.id);
+        toast.success(`${done} Foto(s) hochgeladen`);
       }
-      await supabase.from("media_albums").update(updates).eq("id", selectedAlbum.id);
 
       queryClient.invalidateQueries({ queryKey: ["admin-media-photos", selectedAlbum.id] });
       queryClient.invalidateQueries({ queryKey: ["admin-media-albums"] });
-      toast.success(`${files.length} Foto(s) hochgeladen`);
+      if (failed.length > 0) {
+        toast.error(`${failed.length} Foto(s) nicht hochgeladen`, {
+          description: failed.slice(0, 3).join(" · ") + (failed.length > 3 ? " …" : ""),
+          duration: 15000,
+        });
+      }
     } catch (e) {
       toast.error("Fehler beim Hochladen");
       console.error(e);
@@ -295,7 +315,7 @@ const MediaAdmin = () => {
       }
       toast.success("Titelbild gesetzt");
     } catch (e) {
-      toast.error("Fehler beim Hochladen des Titelbilds");
+      toast.error("Fehler beim Hochladen des Titelbilds", { description: uploadReason((e as { message?: string })?.message ?? "") });
       console.error(e);
     } finally {
       setUploadingCover(false);
